@@ -147,7 +147,13 @@ class EngagementUsabilityTests(unittest.TestCase):
         self.assertEqual(len(engine.engagement_candidates(self.root)), 1)
 
     def test_offline_template_is_private_safe_and_never_overwritten(self):
-        path = engine.export_form(self.root)
+        with patch.object(engine.uuid, "uuid4") as identifier:
+            identifier.return_value.hex = "0123456789abcdef"
+            path = engine.export_form(self.root)
+            original = path.read_bytes()
+            with self.assertRaisesRegex(engine.EngagementError, "never overwritten"):
+                engine.export_form(self.root)
+            self.assertEqual(path.read_bytes(), original)
         data = json.loads(path.read_text())
         self.assertEqual(data["actions"]["allow"], [])
         self.assertEqual(data["actions"]["confirm_each_run"], [])

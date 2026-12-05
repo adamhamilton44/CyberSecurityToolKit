@@ -1994,33 +1994,29 @@ username_gen() {
     read -r name1 name2 name3
     echo -e "Enter up to 3 additions to adjust into username \n\tExample: lastname admin III separated by a space without quotes"
     read -r role1 role2 role3
-    cat <<EOF > usernames.py
-#!/usr/bin/env python3
+    if run_as_cstk_user python3 - "$Loot" "$name1" "$name2" "$name3" "$role1" "$role2" "$role3" <<'PY'
+import itertools
+import sys
+import tempfile
 
-from itertools import product
-
+values = sys.argv[2:]
+if any(value and (len(value) > 64 or any(ord(char) < 32 or ord(char) == 127 for char in value)) for value in values):
+    print('Use up to 64 characters per name and omit control characters.', file=sys.stderr)
+    raise SystemExit(2)
 def variants(word):
     return [word, word.capitalize(), word.upper()]
-
-names = ['$name1', '$name2', '$name3']
-roles = ['$role1', '$role2', '$role3']
-separators = ['', '_', '-']
-
-with open('usernames.txt', 'w') as f:
-    for n, r, sep in product(names, roles, separators):
-        for nv, rv in product(variants(n), variants(r)):
-            f.write(f"{nv}{sep}{rv}\n")
-EOF
-    python3 usernames.py
-    if [[ -f usernames.txt ]]; then
-        grep -E '[[:alnum:]]' usernames.txt > usernames.temp
-        mv usernames.temp "$Loot/usernames.txt"
-        [[ -f usernames.py ]] && { rm usernames.py 2>/dev/null ; } ;
-        [[ -f usernames.txt ]] && { rm usernames.txt 2>/dev/null ; } ;
-        echo "The file 'usernames.txt' is located in the Loot directory"
+with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', prefix='usernames-', suffix='.txt', dir=sys.argv[1], delete=False) as output:
+    for name, role, separator in itertools.product(values[:3], values[3:], ('', '_', '-')):
+        for first, second in itertools.product(variants(name), variants(role)):
+            line = first + separator + second
+            if any(char.isalnum() for char in line):
+                output.write(line + '\n')
+    print('Username list saved: ' + output.name)
+PY
+    then
         wait_and_return
     else
-        echo "Error in File ?"
+        echo "Username generator could not create the list."
         wait_and_return
     fi
 }
