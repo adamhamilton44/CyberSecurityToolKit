@@ -2155,7 +2155,9 @@ def import_form(root, path):
 
 def export_form(root, output=None):
     directory = private_forms_dir(root)
-    path = output or directory / ("engagement-form-" + uuid.uuid4().hex[:8] + ".json")
+    if output is not None:
+        raise EngagementError("Engagement forms use automatic names; rename the saved file afterward.")
+    path = directory / ("engagement-form-" + uuid.uuid4().hex[:8] + ".json")
     ensure_plain_directory(path.parent)
     if path.exists() or path.is_symlink():
         raise EngagementError(
@@ -2458,7 +2460,6 @@ def build_parser() -> argparse.ArgumentParser:
     template = subparsers.add_parser(
         "form-template", help="save a blank offline JSON form"
     )
-    template.add_argument("--output", type=Path)
     picker = subparsers.add_parser("pick", help="select an engagement by number")
     picker.add_argument("--active-only", action="store_true")
     prepare = subparsers.add_parser(
@@ -2515,7 +2516,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "offline":
             return offline_menu(root)
         elif args.command == "form-template":
-            export_form(root, args.output)
+            export_form(root)
         elif args.command == "resume":
             path = pick_saved_file(root, ".answers.json")
             return wizard_create(root, path) if path else 0

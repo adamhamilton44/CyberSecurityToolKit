@@ -296,6 +296,11 @@ records, or generated payloads in a commit or issue.
 
 ## Troubleshooting
 
+The Username Generator accepts up to 64 Unicode characters per name, including
+normal punctuation, while rejecting control characters. It runs as the invoking
+account and saves an owner-only `usernames-*.txt` file in private Loot without
+overwriting an existing list.
+
 - Run `git status --short` before updating. CSTK self-update requires a clean
   checkout.
 - Run `git lfs pull` if either ZIP asset is unexpectedly represented by a
