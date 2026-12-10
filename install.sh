@@ -165,6 +165,106 @@ verify_installed_launcher() {
     fi
 }
 
+install_auto_update_units() {
+    local service_file timer_file updater_source
+
+    if ! command -v systemctl >/dev/null 2>&1 || [[ ! -d /run/systemd/system ]]; then
+        echo -e "${Y}[ ℹ️  ] systemd is unavailable; scheduled update checks were not installed.${X}"
+        return 0
+    fi
+
+    service_file=$(mktemp) || return 1
+    timer_file=$(mktemp) || { rm -f -- "$service_file"; return 1; }
+    updater_source="$home_dir/scripts/lib/cstk_update.sh"
+    [[ -f "$updater_source" && ! -L "$updater_source" ]] || {
+        rm -f -- "$service_file" "$timer_file"
+        return 1
+    }
+    install -d -m 0755 /usr/local/libexec || return 1
+    cstk_install_file 0755 "$updater_source" /usr/local/libexec/cstk-update-check || {
+        rm -f -- "$service_file" "$timer_file"
+        return 1
+    }
+    cat >"$service_file" <<EOF
+[Unit]
+Description=CSTK scheduled automatic update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+SuccessExitStatus=20
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/local/libexec/cstk-update-check auto-update
+EOF
+    cat >"$timer_file" <<'EOF'
+[Unit]
+Description=Install CSTK-managed updates daily
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+Persistent=true
+RandomizedDelaySec=1h
+Unit=cstk-auto-update.service
+
+[Install]
+WantedBy=timers.target
+EOF
+    cstk_install_file 0644 "$service_file" /etc/systemd/system/cstk-auto-update.service || {
+        rm -f -- "$service_file" "$timer_file"
+        return 1
+    }
+    cstk_install_file 0644 "$timer_file" /etc/systemd/system/cstk-auto-update.timer || {
+        rm -f -- "$service_file" "$timer_file"
+        return 1
+    }
+    rm -f -- "$service_file" "$timer_file"
+    systemctl daemon-reload
+}
+
+configure_auto_updates() {
+    local choice update_time timer_temp
+
+    [[ -f /etc/systemd/system/cstk-auto-update.timer ]] || return 0
+    echo
+    echo "Enable automatic daily installation of CSTK-managed updates?"
+    echo "CSTK self-updates will require the integrity-refresh key at the next interactive launch."
+    read -r -p "Enable automatic updates? [y/N]: " choice
+    if [[ "$choice" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        while true; do
+            read -r -p "Daily update time in 24-hour HH:MM format [03:00]: " update_time
+            update_time="${update_time:-03:00}"
+            if [[ "$update_time" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then break; fi
+            echo "Enter a valid time such as 03:00 or 21:30."
+        done
+        timer_temp=$(mktemp) || return 1
+        sed "s/OnCalendar=.*/OnCalendar=*-*-* ${update_time}:00/" \
+            /etc/systemd/system/cstk-auto-update.timer >"$timer_temp" || {
+            rm -f -- "$timer_temp"
+            return 1
+        }
+        install -m 0644 "$timer_temp" /etc/systemd/system/cstk-auto-update.timer || {
+            rm -f -- "$timer_temp"
+            return 1
+        }
+        rm -f -- "$timer_temp"
+        printf '%s\n' "$update_time" >"$cstk_state_dir/auto-update-time" || return 1
+        chmod 0600 "$cstk_state_dir/auto-update-time" || return 1
+        systemctl daemon-reload || return 1
+        systemctl enable --now cstk-auto-update.timer || return 1
+        rm -rf -- "$cstk_state_dir/auto-update-work"
+        rm -f -- "$cstk_state_dir/update-status" "$cstk_state_dir/auto-update-pending-integrity"
+        echo -e "${G}[ ✅ ] Automatic updates enabled for $update_time each day.${X}"
+    else
+        systemctl disable --now cstk-auto-update.timer >/dev/null 2>&1 || true
+        rm -rf -- "$cstk_state_dir/auto-update-work"
+        rm -f -- "$cstk_state_dir/update-status" "$cstk_state_dir/auto-update-time"
+        echo -e "${Y}[ ℹ️  ] Automatic updates remain disabled.${X}"
+    fi
+}
+
 make_dir() {
     local dir
     local user_data_dir user_loot user_malware user_logs user_keys
@@ -1639,6 +1739,10 @@ create_wrapper || exit 1
 
 # Create the global link to cstk.sh.
 link_main_script || exit 1
+
+# Install the optional scheduler, disabled until the operator opts in.
+install_auto_update_units || exit 1
+configure_auto_updates || exit 1
 
 # Ask the user whether CSTK authentication should be enabled.
 password_protect || exit 1

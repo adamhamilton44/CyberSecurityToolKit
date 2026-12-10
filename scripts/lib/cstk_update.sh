@@ -3,6 +3,8 @@
 # CSTK update manager.
 # Normal launcher startup never calls this file.  It is used only by the
 # explicit --check-updates and --update commands (or the matching menu item).
+# The auto-update mode is used only by the opt-in systemd timer. Startup-check
+# performs the same availability check with ephemeral output and no retained log.
 
 set -o pipefail
 
@@ -13,13 +15,30 @@ C=$'\e[1;36m'
 X=$'\e[0m'
 
 mode="${1:-check}"
-home_dir="${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
+if [[ "$mode" == "auto-update" && $# -lt 2 ]]; then
+    state_dir=/var/lib/cstk
+    checkout_record="$state_dir/checkout"
+    [[ -d "$state_dir" && ! -L "$state_dir" &&
+       "$(stat -c %u "$state_dir")" == 0 && "$(stat -c %a "$state_dir")" == 700 &&
+       -f "$checkout_record" && ! -L "$checkout_record" ]] || exit 2
+    IFS= read -r home_dir <"$checkout_record" || exit 2
+    [[ "$home_dir" == /* && "$home_dir" != *$'\n'* ]] || exit 2
+else
+    home_dir="${2:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd -P)}"
+fi
 security_checks="$home_dir/Other/SecurityChecks"
 python_install_file="$security_checks/.python_pipx_installed_tools"
 package_install_file="$security_checks/.package_management_installed_tools"
 github_install_file="$security_checks/.github_installed_tools"
 run_stamp="$(date +%Y%m%d-%H%M%S)"
-log_dir="$home_dir/log/updates/$run_stamp"
+if [[ "$mode" == "auto-update" ]]; then
+    log_dir=/var/lib/cstk/auto-update-work
+elif [[ "$mode" == "startup-check" ]]; then
+    log_dir="$(mktemp -d /tmp/cstk-startup-check.XXXXXX)" || exit 1
+    trap 'rm -rf -- "$log_dir"' EXIT
+else
+    log_dir="$home_dir/log/updates/$run_stamp"
+fi
 
 warnings=0
 failures=0
@@ -28,6 +47,7 @@ self_update_reason=""
 self_updated=0
 REPO_CHANGED=0
 REPO_STATE="unknown"
+updates_available=0
 
 declare -a SYSTEM_PACKAGES=()
 declare -a PYTHON_PACKAGES=()
@@ -35,6 +55,17 @@ declare -a GITHUB_TOOLS=()
 
 # Share the installer's isolated environments and dependency ledger.
 prepare_update_environment() {
+    # The systemd timer executes a root-owned copy of this script.  Scheduled
+    # checks must never source shell code from the operator-writable checkout.
+    if [[ "$mode" == "auto-update" || "$mode" == "startup-check" ]]; then
+        export PIPX_HOME=/opt/cstk/pipx PIPX_BIN_DIR=/opt/cstk/bin
+        export PIPX_MAN_DIR=/opt/cstk/man XDG_CACHE_HOME=/opt/cstk/cache
+        export XDG_CONFIG_HOME=/opt/cstk/config XDG_STATE_HOME=/opt/cstk/state
+        export PIPX_LOG_DIR=/opt/cstk/log/pipx PIP_CACHE_DIR=/opt/cstk/cache/pip
+        export GOENV=off GOTELEMETRY=off GOPATH=/opt/cstk/go GOBIN=/opt/cstk/bin
+        export GOCACHE=/opt/cstk/cache/go-build PATH="/opt/cstk/bin:$PATH"
+        return 0
+    fi
     if [[ -d /var/lib/cstk && ! -L /var/lib/cstk ]]; then
         [[ $(stat -c %u /var/lib/cstk) == 0 && $(stat -c %a /var/lib/cstk) == 700 &&
            $(cat /var/lib/cstk/checkout) == "$home_dir" ]] || return 1
@@ -187,7 +218,20 @@ check_git_repo() {
         REPO_STATE="no-upstream"
         return 2
     }
-    if ! repo_git "$path" fetch --quiet --prune >"$log_dir/${label//[^A-Za-z0-9]/_}_fetch.log" 2>&1; then
+    local fetch_rc
+    if [[ ( "$mode" == "auto-update" || "$mode" == "startup-check" ) && "$label" == "CSTK" ]]; then
+        # Scheduled updates and startup checks cannot depend on an interactive SSH agent. The
+        # official public repository is safe for a read-only availability check.
+        repo_git "$path" fetch --quiet --prune \
+            https://github.com/adamhamilton44/CyberSecurityToolKit.git main \
+            >"$log_dir/${label//[^A-Za-z0-9]/_}_fetch.log" 2>&1
+        fetch_rc=$?
+    else
+        repo_git "$path" fetch --quiet --prune \
+            >"$log_dir/${label//[^A-Za-z0-9]/_}_fetch.log" 2>&1
+        fetch_rc=$?
+    fi
+    if [[ "$fetch_rc" -ne 0 ]]; then
         warn "$label remote check failed; see $log_dir/${label//[^A-Za-z0-9]/_}_fetch.log"
         if grep -Eq 'Permission denied \(publickey|authentication agent|Could not open a connection to your authentication agent' \
             "$log_dir/${label//[^A-Za-z0-9]/_}_fetch.log"; then
@@ -197,13 +241,18 @@ check_git_repo() {
         return 1
     fi
     local_head="$(repo_git "$path" rev-parse HEAD)" || return 1
-    upstream_head="$(repo_git "$path" rev-parse "$upstream")" || return 1
+    if [[ ( "$mode" == "auto-update" || "$mode" == "startup-check" ) && "$label" == "CSTK" ]]; then
+        upstream_head="$(repo_git "$path" rev-parse FETCH_HEAD)" || return 1
+    else
+        upstream_head="$(repo_git "$path" rev-parse "$upstream")" || return 1
+    fi
 
     if [[ "$local_head" == "$upstream_head" ]]; then
         ok "$label is current."
         REPO_STATE="current"
     elif repo_git "$path" merge-base --is-ancestor "$local_head" "$upstream_head"; then
         info "$label has an update available."
+        updates_available=1
         REPO_STATE="behind"
     elif repo_git "$path" merge-base --is-ancestor "$upstream_head" "$local_head"; then
         warn "$label is ahead of its upstream; it will not be changed."
@@ -233,7 +282,14 @@ update_git_repo() {
     esac
 
     before="$(repo_git "$path" rev-parse HEAD)" || return 1
-    if ! repo_git "$path" pull --ff-only --quiet >"$log_dir/${label//[^A-Za-z0-9]/_}_pull.log" 2>&1; then
+    if [[ "$mode" == "auto-update" && "$label" == "CSTK" ]]; then
+        repo_git "$path" merge --ff-only --quiet FETCH_HEAD \
+            >"$log_dir/${label//[^A-Za-z0-9]/_}_pull.log" 2>&1
+    else
+        repo_git "$path" pull --ff-only --quiet \
+            >"$log_dir/${label//[^A-Za-z0-9]/_}_pull.log" 2>&1
+    fi
+    if [[ $? -ne 0 ]]; then
         fail "$label fast-forward update failed; see the update log."
         return 1
     fi
@@ -266,6 +322,7 @@ check_system_packages() {
                 ok "Recorded APT packages are current."
             else
                 info "Recorded APT packages with updates: ${upgrades[*]}"
+                updates_available=1
             fi
         else
             warn "APT could not simulate the recorded package update; see $simulation_log"
@@ -274,14 +331,14 @@ check_system_packages() {
         dnf -q check-update "${SYSTEM_PACKAGES[@]}" >"$simulation_log" 2>&1
         case $? in
             0) ok "Recorded DNF packages are current." ;;
-            100) info "Recorded DNF packages have updates available." ;;
+            100) info "Recorded DNF packages have updates available."; updates_available=1 ;;
             *) warn "DNF update check failed; see $simulation_log" ;;
         esac
     elif command -v yum >/dev/null 2>&1; then
         yum -q check-update "${SYSTEM_PACKAGES[@]}" >"$simulation_log" 2>&1
         case $? in
             0) ok "Recorded YUM packages are current." ;;
-            100) info "Recorded YUM packages have updates available." ;;
+            100) info "Recorded YUM packages have updates available."; updates_available=1 ;;
             *) warn "YUM update check failed; see $simulation_log" ;;
         esac
     elif command -v brew >/dev/null 2>&1; then
@@ -289,6 +346,7 @@ check_system_packages() {
            brew outdated "${SYSTEM_PACKAGES[@]}" >"$simulation_log" 2>&1; then
             if [[ -s "$simulation_log" ]]; then
                 info "Recorded Homebrew packages have updates available."
+                updates_available=1
             else
                 ok "Recorded Homebrew packages are current."
             fi
@@ -490,6 +548,7 @@ refresh_installed_interfaces() {
     local manual="$home_dir/scripts/lib/cstk.1"
     local completion="$home_dir/scripts/lib/tab_complete.cstk"
     local wrapper="$home_dir/scripts/lib/cstk_wrapper"
+    local updater="$home_dir/scripts/lib/cstk_update.sh"
     local system_completion="/usr/share/bash-completion/completions/_cstk"
 
     if [[ ! -f "$wrapper" ]]; then
@@ -497,6 +556,10 @@ refresh_installed_interfaces() {
         return 1
     fi
     update_install_file 0750 "$wrapper" /usr/local/bin/cstk_wrapper || return 1
+    if [[ -f "$updater" ]]; then
+        install -d -m 0755 /usr/local/libexec || return 1
+        update_install_file 0755 "$updater" /usr/local/libexec/cstk-update-check || return 1
+    fi
 
     if [[ -f "$manual" ]]; then
         if declare -F cstk_track_path >/dev/null; then cstk_track_path /usr/share/man/man1/cstk.1.gz || return 1; fi
@@ -568,9 +631,9 @@ print_summary() {
 
 main() {
     case "$mode" in
-        check|update|sync-runtime) ;;
+        check|startup-check|auto-update|update|sync-runtime) ;;
         *)
-            echo "Usage: cstk_update.sh {check|update|sync-runtime} [CSTK directory]" >&2
+            echo "Usage: cstk_update.sh {check|startup-check|auto-update|update|sync-runtime} [CSTK directory]" >&2
             return 2
             ;;
     esac
@@ -585,6 +648,22 @@ main() {
     fi
 
     load_registries
+    if [[ "$mode" == "auto-update" ]]; then
+        install -d -m 0700 "$log_dir" || return 1
+        find "$log_dir" -mindepth 1 -maxdepth 1 -type f -delete || return 1
+    fi
+
+    if [[ "$mode" == "startup-check" ]]; then
+        {
+            check_system_packages
+            check_python_tools
+            check_github_tools
+            check_cstk_self_update
+        } >/dev/null 2>&1
+        [[ "$updates_available" -eq 1 ]] && return 10
+        return 0
+    fi
+
     print_scope
     check_system_packages
     check_python_tools
@@ -597,7 +676,7 @@ main() {
         return $?
     fi
 
-    if ! confirm_update; then
+    if [[ "$mode" != "auto-update" ]] && ! confirm_update; then
         echo -e "${Y}Update cancelled; no package or source updates were installed.${X}"
         return 0
     fi
@@ -610,13 +689,30 @@ main() {
     print_summary
 
     if [[ "$self_updated" -eq 1 ]]; then
+        if [[ "$mode" == "auto-update" ]]; then
+            : > /var/lib/cstk/auto-update-pending-integrity
+            rm -rf -- "$log_dir"
+            rm -f -- /var/lib/cstk/update-status
+        fi
         return 20
     fi
     if [[ "$failures" -gt 0 ]]; then
+        if [[ "$mode" == "auto-update" ]]; then
+            printf 'Automatic update failed; the latest bounded diagnostic files are in %s.\n' "$log_dir" \
+                > /var/lib/cstk/update-status
+        fi
         return 1
     fi
     if [[ "$self_update_blocked" -eq 1 ]]; then
+        if [[ "$mode" == "auto-update" ]]; then
+            printf 'Automatic update was blocked: %s\n' "${self_update_reason:-unknown}" \
+                > /var/lib/cstk/update-status
+        fi
         return 2
+    fi
+    if [[ "$mode" == "auto-update" ]]; then
+        rm -f -- /var/lib/cstk/update-status
+        rm -rf -- "$log_dir"
     fi
 }
 

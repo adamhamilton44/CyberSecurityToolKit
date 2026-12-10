@@ -57,6 +57,16 @@ After a CSTK self-update, the current trusted launcher requests the private
 integrity refresh key and rebuilds and verifies the protected checksum
 manifest before executing the updated launcher.
 .TP
+.BI "\-\-auto-update " "on [HH:MM]|off|status"
+Enable, disable, or inspect the optional systemd timer that installs
+CSTK-managed updates daily. The time is local 24-hour time and defaults to
+03:00 when omitted. Disabling the timer removes its retained status and work
+files. Interactive CSTK startup still performs an ephemeral availability check
+and does not retain a check log.
+.IP
+After an automatic CSTK self-update, the next interactive launch requests the
+private integrity-refresh key before continuing.
+.TP
 .B \-\-private-data
 Open the interactive private-data manager for the invoking user. It can
 reapply private permissions, copy legacy shared Bank files without overwriting
@@ -82,9 +92,10 @@ the specified class/tool under engagement restrictions.
 Require the private integrity refresh key in an interactive terminal, synchronize
 installed interfaces, and rebuild and verify the local checksum manifest.
 .PP
-CSTK never contacts update servers during ordinary launcher startup. Updates
-must be checked or installed explicitly with the options above or through the
-interactive main menu.
+CSTK never contacts update servers during ordinary launcher startup. When the
+optional timer is enabled, systemd performs a daily check and writes the result
+under the CSTK update logs. Installation remains explicit through the options
+above or the interactive main menu.
 .SH COMMAND FORM
 Short class and tool options may be combined. For example,
 .B \-On
