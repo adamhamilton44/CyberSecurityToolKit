@@ -37,6 +37,8 @@
 #/                         check CSTK-managed packages and repositories for available updates
 #/                 -U, --update
 #/                         check and interactively update CSTK-managed packages and repositories
+#/                 --auto-update on [HH:MM]|off|status
+#/                         control automatic daily update checks (installation remains interactive)
 #/                 -D, --defense
 #/                         open the read-only defensive assessment tools
 #/                 --private-data
@@ -149,6 +151,7 @@
 #//S  [ sudo cstk -T  ] OR  [ sudo cstk --tty               ]  Display the TTY shell upgrade guide
 #//S  [ sudo cstk -C  ] OR  [ sudo cstk --check-updates     ]  Check for CSTK-managed updates
 #//S  [ sudo cstk -U  ] OR  [ sudo cstk --update             ]  Check and install approved updates
+#//S  [ sudo cstk --auto-update on [HH:MM]|off|status         ]  Control scheduled updates
 #//S  [ sudo cstk --private-data                            ]  Manage private Loot, Malware, Logs, and backups
 #//S  [ sudo cstk --control engagements                       ]  List local engagement records (compatibility alias)
 #//S
@@ -206,6 +209,7 @@ export home_dir  # allow cstk home directory for all scripts
 security_checks="$home_dir/Other/SecurityChecks" # directory for security checking user password and sha256sum files of cstk executables
 config_file="$security_checks/.auth_config" # config file to store user option login
 fonts_config_file="$security_checks/.fonts_config" # config file to store the animated header option
+auto_update_unit="cstk-auto-update.timer"
 hash_file="$security_checks/.hash_list.txt" # user chosen password hashed
 log=""                            # initialized to the invoking user's private Logs directory
 bin="$home_dir/scripts/bin"      # where all the exe files are located
@@ -922,6 +926,99 @@ run_update_manager() {
     return "$update_rc"
 }
 
+load_auto_update_status() {
+    if command -v systemctl >/dev/null 2>&1 &&
+       systemctl is-enabled --quiet "$auto_update_unit" 2>/dev/null; then
+        AUTO_UPDATES_ENABLED="on"
+    else
+        AUTO_UPDATES_ENABLED="off"
+    fi
+}
+
+set_auto_updates() {
+    local requested="${1:-toggle}"
+    local update_time="${2:-}" timer_temp
+
+    if [[ "$EUID" -ne 0 ]]; then
+        echo -e "${R}[ ❌ ] Run CSTK with sudo to change automatic updates.${X}" >&2
+        return 1
+    fi
+    if ! command -v systemctl >/dev/null 2>&1 ||
+       [[ ! -f /etc/systemd/system/cstk-auto-update.timer ]]; then
+        echo -e "${R}[ ❌ ] The CSTK automatic-update timer is not installed. Rerun install.sh.${X}" >&2
+        return 1
+    fi
+    load_auto_update_status
+    [[ "$requested" == "toggle" ]] && {
+        if [[ "$AUTO_UPDATES_ENABLED" == "on" ]]; then requested="off"; else requested="on"; fi
+    }
+    case "$requested" in
+        on)
+            if [[ -z "$update_time" && -t 0 ]]; then
+                read -r -p "Daily update time in 24-hour HH:MM format [03:00]: " update_time
+                update_time="${update_time:-03:00}"
+            fi
+            update_time="${update_time:-03:00}"
+            if [[ ! "$update_time" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then
+                echo "Enter a valid 24-hour time such as 03:00 or 21:30." >&2
+                return 2
+            fi
+            timer_temp=$(mktemp) || return 1
+            sed "s/OnCalendar=.*/OnCalendar=*-*-* ${update_time}:00/" \
+                /etc/systemd/system/cstk-auto-update.timer >"$timer_temp" || { rm -f -- "$timer_temp"; return 1; }
+            install -m 0644 "$timer_temp" /etc/systemd/system/cstk-auto-update.timer || { rm -f -- "$timer_temp"; return 1; }
+            rm -f -- "$timer_temp"
+            install -d -m 0700 /var/lib/cstk || return 1
+            printf '%s\n' "$update_time" > /var/lib/cstk/auto-update-time || return 1
+            chmod 0600 /var/lib/cstk/auto-update-time || return 1
+            systemctl daemon-reload || return 1
+            systemctl enable --now "$auto_update_unit" || return 1
+            rm -rf -- /var/lib/cstk/auto-update-work
+            rm -f -- /var/lib/cstk/update-status
+            AUTO_UPDATES_ENABLED="on"
+            echo -e "${G}[ ✅ ] Automatic daily updates ENABLED for ${update_time}.${X}"
+            ;;
+        off)
+            systemctl disable --now "$auto_update_unit" || return 1
+            rm -rf -- /var/lib/cstk/auto-update-work
+            rm -f -- /var/lib/cstk/update-status /var/lib/cstk/auto-update-time
+            AUTO_UPDATES_ENABLED="off"
+            echo -e "${Y}[ ℹ️  ] Automatic updates DISABLED; no daily update log will be kept.${X}"
+            ;;
+        status)
+            echo "Automatic updates: $AUTO_UPDATES_ENABLED"
+            [[ -r /var/lib/cstk/auto-update-time ]] && echo "Daily update time: $(</var/lib/cstk/auto-update-time)"
+            systemctl list-timers "$auto_update_unit" --no-pager 2>/dev/null || true
+            ;;
+        *)
+            echo "Usage: cstk --auto-update {on [HH:MM]|off|status}" >&2
+            return 2
+            ;;
+    esac
+}
+
+handle_pending_automatic_update() {
+    [[ -e /var/lib/cstk/auto-update-pending-integrity ]] || return 0
+    echo -e "${Y}An automatic CSTK update was installed. Integrity hashes must be refreshed before CSTK continues.${X}"
+    refresh_integrity_after_update || return 1
+    rm -f -- /var/lib/cstk/auto-update-pending-integrity
+}
+
+check_updates_on_startup() {
+    local update_rc status_file=/var/lib/cstk/update-status
+    if [[ -s "$status_file" ]]; then
+        echo -e "${Y}[ ⚠ ] $(<"$status_file")${X}"
+    fi
+    [[ -x /usr/local/libexec/cstk-update-check ]] || return 0
+    /usr/local/libexec/cstk-update-check startup-check "$home_dir"
+    update_rc=$?
+    case "$update_rc" in
+        0) ;;
+        10) echo -e "${Y}[ ℹ️  ] CSTK-managed updates are available. Run sudo cstk --update, or enable automatic updates.${X}" ;;
+        *) echo -e "${Y}[ ⚠ ] CSTK could not complete the startup update check. No startup log was retained.${X}" ;;
+    esac
+}
+
 more_help() {
     help_file="$bin/help_file"
     bash "$help_file"
@@ -1463,6 +1560,7 @@ print_menu() {
 main_menu() {
     check_hash || exit 1
     load_fonts_config
+    load_auto_update_status
     show_header_if_enabled || true
     clear
     if [[ "$columns" -gt 130 ]]; then
@@ -1484,6 +1582,7 @@ main_menu() {
         " L -${B} Explicit Standalone Lab Mode${g}" \
         " T -${B} TTY Shell Upgrade Guide${g}" \
         " U -${B} Check / Install CSTK Updates${g}" \
+        " A -${B} Automatic Updates ${Y}(Currently: $AUTO_UPDATES_ENABLED)${g}" \
         " X -${R} Exit${X}"
 
     read -r -p "${O} ${AA} ${X}" num || return 0
@@ -1496,6 +1595,7 @@ main_menu() {
         7) clear; private_data_menu; main_menu ;;
         8) clear; defense_menu; main_menu ;;
         [Uu]) clear; run_update_manager update; wait_and_return ;;
+        [Aa]) clear; set_auto_updates toggle; sleep 2; main_menu ;;
         [Tt]) clear; show_tty_upgrade_guide; wait_and_return ;;
         [Xx]) exit 0 ;;
         *) main_menu ;;
@@ -2875,6 +2975,7 @@ if [[ $# -eq 1 && "$1" == "--refresh-hashes" ]]; then
     exit $?
 fi
 
+handle_pending_automatic_update || exit 1
 check_hash || exit 1
 prepare_user_data_dirs || exit 1
 run_as_cstk_user mkdir -p -- "$CSTK_ENGAGEMENTS_DIR" || exit 1
@@ -2909,6 +3010,7 @@ if [[ $# -eq 1 && "$1" =~ ^(-G|--engagements)$ ]]; then
 fi
 if [[ $# -eq 0 ]]; then
     [[ -t 0 && -t 1 ]] || { echo "The CSTK menu requires an interactive terminal." >&2; exit 2; }
+    check_updates_on_startup
     check_if_password_is_needed
 fi
 if [[ $# -eq 1 && "$1" =~ ^(-T|--tty)$ ]]; then
@@ -2921,6 +3023,11 @@ if [[ $# -eq 1 && "$1" =~ ^(-C|--check-updates)$ ]]; then
 fi
 if [[ $# -eq 1 && "$1" =~ ^(-U|--update)$ ]]; then
     run_update_manager update
+    exit $?
+fi
+if [[ "${1:-}" == "--auto-update" ]]; then
+    [[ $# -ge 2 && $# -le 3 ]] || { echo "Usage: cstk --auto-update {on [HH:MM]|off|status}" >&2; exit 2; }
+    set_auto_updates "$2" "${3:-}"
     exit $?
 fi
 if [[ $# -eq 1 && "$1" == --private-data ]]; then

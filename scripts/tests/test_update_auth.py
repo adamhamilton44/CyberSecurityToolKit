@@ -70,6 +70,15 @@ check_cstk_self_update() { self_update_blocked=1; self_update_reason=fetch-faile
 main
 ''')
         self.assertNotEqual(r.returncode,0,r.stdout+r.stderr)
+    def test_scheduled_update_uses_public_fetch_and_does_not_source_checkout_library(self):
+        source=UPDATER.read_text()
+        self.assertIn('if [[ "$mode" == "auto-update" || "$mode" == "startup-check" ]]; then',source)
+        self.assertIn('return 0\n    fi\n    if [[ -d /var/lib/cstk',source)
+        self.assertIn('https://github.com/adamhamilton44/CyberSecurityToolKit.git main',source)
+        installer=(ROOT/'install.sh').read_text()
+        self.assertIn('ExecStart=/usr/local/libexec/cstk-update-check auto-update\n',installer)
+        self.assertNotIn('ExecStart=/usr/local/libexec/cstk-update-check auto-update "$home_dir"',installer)
+        self.assertNotIn('ExecStart=/bin/bash "$home_dir/scripts/lib/cstk_update.sh"',installer)
     def test_retired_and_archive_tools_have_explicit_handling(self):
         r=self.run_shell('GITHUB_TOOLS=(mongosh-archive katana vulscan); check_github_tools')
         self.assertEqual(r.returncode,0,r.stderr)

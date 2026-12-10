@@ -18,7 +18,7 @@ checksum set.
 | `nmap-scripts.txt` | Nmap NSE selection list used by the Nmap helper |
 | `arguments_frame` | Shared terminal banner and argument display |
 | `Fonts` | Optional animated-header renderer |
-| `cstk_update.sh` | Check-only and confirmed-update manager |
+| `cstk_update.sh` | Ephemeral startup check, scheduled auto-update, and confirmed-update manager |
 | `cstk_wrapper` | Version-controlled template for the restricted installed wrapper |
 | `cstk.1` | Source for the installed `man cstk` page |
 | `tab_complete.cstk` | Bash and Zsh command-completion definitions |

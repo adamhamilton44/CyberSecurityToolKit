@@ -181,6 +181,11 @@ remove_system_packages() {
     esac
 }
 
+stop_auto_update_timer() {
+    command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] || return 0
+    systemctl disable --now cstk-auto-update.timer >/dev/null 2>&1 || true
+}
+
 main() {
     local choice checkout
     (( EUID == 0 )) || { echo 'Run uninstall.sh with sudo.' >&2; return 1; }
@@ -208,8 +213,12 @@ main() {
         rm -rf -- /usr/share/nmap/scripts/vulscan || failed vulscan
         if command -v nmap >/dev/null; then nmap --script-updatedb || failed 'Nmap script database'; fi
     fi
+    stop_auto_update_timer
     if (( legacy )); then remove_legacy_paths
     else remove_completions; restore_paths; fi
+    if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+        systemctl daemon-reload || failed 'systemd reload'
+    fi
     if command -v mandb >/dev/null; then mandb >/dev/null 2>&1 || failed 'manual index'; fi
     # Python uninstall and nmap must finish before their dependencies are removed.
     if (( failures == 0 )); then

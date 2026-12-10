@@ -47,12 +47,12 @@ class ContainerTests(unittest.TestCase):
     def test_main_menu_options_are_ordered_without_blank_lines(self):
         source=(ROOT/'cstk.sh').read_text(); body=source[source.index('main_menu() {'):source.index('\nhandle_input() {')]
         body=body[body.index("    printf '%b\\n'"):body.index('    read -r -p')]
-        command='O= B= g= Y= R= X= AUTH_ENABLED=on FONTS_ENABLED=on; '+body
+        command='O= B= g= Y= R= X= AUTH_ENABLED=on FONTS_ENABLED=on AUTO_UPDATES_ENABLED=off; '+body
         result=subprocess.run(['bash','-c',command],capture_output=True,text=True,check=True)
         lines=result.stdout.splitlines()
         self.assertNotIn('',lines)
         keys=[line.split(' -')[0].strip() for line in lines if ' -' in line]
-        self.assertEqual(keys,list('12345678GLTUX'))
+        self.assertEqual(keys,list('12345678GLTUAX'))
     def test_linux_audit_falls_back_to_lynis_with_private_report_paths(self):
         source=(ROOT/'cstk.sh').read_text()
         function=source[source.index('linux_security_assessment() {'):source.index('# Web Check accepts arbitrary targets')]
