@@ -84,3 +84,10 @@ main
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertNotIn('No verified update recipe',r.stdout)
         self.assertIn('verified archive',r.stdout)
+    def test_mongosh_archive_falls_back_only_to_published_verified_releases(self):
+        installer=(ROOT/'install.sh').read_text()
+        self.assertIn("'.versions[].downloads[] |",installer)
+        self.assertIn('head -n 3',installer)
+        self.assertIn('[[ "$url" != https://downloads.mongodb.com/*',installer)
+        self.assertIn('sha256sum -c - >>"$log_file" 2>&1',installer)
+        self.assertIn('trying the next published release',installer)
