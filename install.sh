@@ -1067,7 +1067,8 @@ install_dependencies() {
 install_mongosh() {
     local log_dir log_file package candidate
     local os arch openssl_mode temp_dir metadata_file archive_file
-    local release_data url checksum mongosh_bin crypto_lib
+    local release_data url checksum mongosh_bin crypto_lib verified=0
+    local -a release_candidates=()
 
     if command -v mongosh >/dev/null 2>&1; then
         echo -e "${G}[ ✔  ] mongosh is already installed.${X}"
@@ -1169,32 +1170,44 @@ install_mongosh() {
         openssl_mode="bundled"
     fi
 
-    release_data="$(jq -r \
+    mapfile -t release_candidates < <(jq -r \
         --arg arch "$arch" \
         --arg openssl_mode "$openssl_mode" \
-        '.versions[0].downloads[] |
+        '.versions[].downloads[] |
          select(.distro == "linux" and .arch == $arch) |
          select(if $openssl_mode == "openssl3"
                 then .sharedOpenssl == "openssl3"
                 else (has("sharedOpenssl") | not)
                 end) |
          [.archive.url, .archive.sha256] | @tsv' \
-        "$metadata_file" | head -n 1)"
-    IFS=$'\t' read -r url checksum <<<"$release_data"
+        "$metadata_file" | head -n 3)
 
-    if [[ "$url" != https://downloads.mongodb.com/* ||
-          ! "$checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
+    if [[ "${#release_candidates[@]}" -eq 0 ]]; then
         rm -rf -- "$temp_dir"
         echo -e "${R}[ ❌ ] MongoDB release metadata did not contain a valid download.${X}"
         return 1
     fi
 
-    echo -e "${C}[ 📌 ] Downloading the verified MongoDB Shell archive.${X}"
-    if ! curl -fsSL --retry 2 --connect-timeout 15 "$url" \
-        -o "$archive_file" >>"$log_file" 2>&1 ||
-       ! printf '%s  %s\n' "$checksum" "$archive_file" |
-            sha256sum -c - >>"$log_file" 2>&1 ||
-       ! tar -xzf "$archive_file" -C "$temp_dir" >>"$log_file" 2>&1; then
+    for release_data in "${release_candidates[@]}"; do
+        IFS=$'\t' read -r url checksum <<<"$release_data"
+        if [[ "$url" != https://downloads.mongodb.com/* ||
+              ! "$checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
+            continue
+        fi
+        echo -e "${C}[ 📌 ] Downloading a verified MongoDB Shell archive.${X}"
+        rm -f -- "$archive_file"
+        if curl -fsSL --retry 2 --connect-timeout 15 "$url" \
+                -o "$archive_file" >>"$log_file" 2>&1 &&
+           printf '%s  %s\n' "$checksum" "$archive_file" |
+                sha256sum -c - >>"$log_file" 2>&1 &&
+           tar -xzf "$archive_file" -C "$temp_dir" >>"$log_file" 2>&1; then
+            verified=1
+            break
+        fi
+        echo "MongoDB archive verification failed for $url; trying the next published release." >>"$log_file"
+    done
+
+    if [[ "$verified" -ne 1 ]]; then
         rm -rf -- "$temp_dir"
         echo -e "${R}[ ❌ ] Failed to download or verify mongosh.${X}"
         echo -e "${Y}[ ℹ️  ] Log: $log_file${X}"
