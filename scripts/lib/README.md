@@ -40,8 +40,10 @@ inspection but does not keep the key confidential from the machine owner. Never
 commit the plaintext key or generated C sources. Maintainers rebuild both Linux
 helpers with `python3 scripts/tools/build_provisioner.py /private/path/to/key`, using
 `musl-gcc`, `aarch64-linux-gnu-gcc`, and OpenSSL. Generated sources are temporary;
-only the binaries belong in `scripts/provision/`. Deletion is ordinary file
-removal, not secure erasure; Git retains the distributed binaries.
+only the binaries belong in `scripts/provision/`. Archive installs delete the
+helpers after provisioning. Git checkouts retain the tracked working-tree copies
+because ordinary deletion is not secure erasure, Git already retains the
+distributed binaries, and a tracked deletion would block guarded self-updates.
 
 If a protected file changes unexpectedly, CSTK stops at the integrity screen.
 It does not automatically delete itself. Quit and compare the file with a
