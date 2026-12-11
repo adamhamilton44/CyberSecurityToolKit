@@ -96,3 +96,8 @@ main
         self.assertIn('git -C "$home_dir" rev-parse --show-toplevel',installer)
         self.assertIn('git -C "$home_dir" ls-files --error-unmatch --',installer)
         self.assertIn('Archive installs have no Git object store',installer)
+    def test_automatic_update_uses_the_operator_selected_time(self):
+        installer=(ROOT/'install.sh').read_text()
+        self.assertIn('OnCalendar=*-*-* 03:00:00',installer)
+        self.assertIn('AccuracySec=1min',installer)
+        self.assertNotIn('RandomizedDelaySec=',installer)
