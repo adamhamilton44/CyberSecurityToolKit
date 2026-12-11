@@ -206,7 +206,7 @@ Description=Install CSTK-managed updates daily
 [Timer]
 OnCalendar=*-*-* 03:00:00
 Persistent=true
-RandomizedDelaySec=1h
+AccuracySec=1min
 Unit=cstk-auto-update.service
 
 [Install]
