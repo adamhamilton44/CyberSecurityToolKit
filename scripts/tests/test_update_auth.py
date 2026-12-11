@@ -91,3 +91,8 @@ main
         self.assertIn('[[ "$url" != https://downloads.mongodb.com/*',installer)
         self.assertIn('sha256sum -c - >>"$log_file" 2>&1',installer)
         self.assertIn('trying the next published release',installer)
+    def test_git_install_keeps_tracked_provisioners_for_clean_updates(self):
+        installer=(ROOT/'install.sh').read_text()
+        self.assertIn('git -C "$home_dir" rev-parse --show-toplevel',installer)
+        self.assertIn('git -C "$home_dir" ls-files --error-unmatch --',installer)
+        self.assertIn('Archive installs have no Git object store',installer)

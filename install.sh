@@ -331,6 +331,24 @@ verify_lib_decryption_key() {
 }
 
 remove_lib_provisioners() {
+    local checkout_root
+
+    # A Git checkout already retains these tracked, publicly distributed
+    # helpers in its object database. Removing only the working-tree copies
+    # provides no secure erasure and leaves the checkout dirty, which blocks
+    # CSTK's guarded self-update. Archive installs have no Git object store, so
+    # continue removing the helpers there after provisioning succeeds.
+    if command -v git >/dev/null 2>&1; then
+        checkout_root="$(git -C "$home_dir" rev-parse --show-toplevel 2>/dev/null)" || checkout_root=""
+        if [[ -n "$checkout_root" ]] &&
+           checkout_root="$(realpath -e "$checkout_root" 2>/dev/null)" &&
+           [[ "$checkout_root" == "$home_dir" ]] &&
+           git -C "$home_dir" ls-files --error-unmatch -- \
+               scripts/provision/cstk-provision-x86_64 \
+               scripts/provision/cstk-provision-aarch64 >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
     rm -f -- "$home_dir/scripts/provision/cstk-provision-x86_64" \
         "$home_dir/scripts/provision/cstk-provision-aarch64"
 }
