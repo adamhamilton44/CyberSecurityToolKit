@@ -57,7 +57,7 @@ class ContainerTests(unittest.TestCase):
         lines=result.stdout.splitlines()
         self.assertNotIn('',lines)
         keys=[line.split(' -')[0].strip() for line in lines if ' -' in line]
-        self.assertEqual(keys,list('12345678GLTUAX'))
+        self.assertEqual(keys,list('123456GLUABCTMHX'))
     def test_linux_audit_falls_back_to_lynis_with_private_report_paths(self):
         source=(ROOT/'cstk.sh').read_text()
         function=source[source.index('linux_security_assessment() {'):source.index('# Web Check accepts arbitrary targets')]

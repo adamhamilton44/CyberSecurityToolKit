@@ -73,6 +73,18 @@ reapply private permissions, copy legacy shared Bank files without overwriting
 existing private files, create an unencrypted tar archive, or create a
 password-protected 7-Zip archive with encrypted filenames.
 .TP
+.B \-\-doctor
+Run read-only diagnostics for required commands, launcher and man-page
+installation, protected-file integrity, package-manager state, Docker,
+private-data access, automatic updates, and Git checkout cleanliness. The
+doctor reports repair guidance but does not install packages, change
+permissions or configuration, start services, or contact remote targets.
+.TP
+.B \-\-tour
+Display or replay the interactive guided introduction. CSTK offers this tour
+once on the first interactive launch and stores only a private completion
+marker beneath the invoking user's CSTK data directory.
+.TP
 .BR \-T ", " \-\-tty
 Display the guide for upgrading a basic Linux shell to a full TTY.
 .TP
@@ -368,12 +380,30 @@ Open the hash-identification helper.
 .B sudo cstk \-Ei
 Open CSTK AI Analyst in interactive configuration mode.
 .TP
+.B sudo cstk \-\-doctor
+Inspect CSTK installation health without making repairs or contacting targets.
+.TP
+.B sudo cstk \-\-tour
+Replay the first-run guided introduction.
+.TP
 .B sudo cstk \-\-private-data
 Manage private Loot, Malware, and runtime Logs folders, change the runtime
 logging preference, or create a backup.
 .TP
 .B sudo cstk \-\-control engagements
 List integrated local engagement records; no API service is required.
+.SH INTERACTIVE MENU
+The main menu groups OSINT, PAYLOADS, POST EXPLOIT, ETC, DEFENSE, and private
+data under TOOLS. Engagement management and explicit standalone lab mode are
+under ENGAGEMENTS. Updates, authentication, and animated headers are under
+AUTOMATION / UPDATES. The TTY guide, man page, and help files are under HELPERS.
+The numbered DEFENSE and private-data choices are 5 and 6. Historical choices
+8 and 7 remain accepted as compatibility aliases but are no longer displayed.
+.SH EXECUTION SUMMARIES
+Maintained bounded and batch workflows display a common completion summary
+with status, elapsed duration, and the result location. Multi-target WAF scans
+also count completed, timed-out, failed, and skipped targets. A timeout is an
+inconclusive result and does not prove that a target is offline.
 .SH FILES
 .TP
 .I /usr/local/bin/cstk
