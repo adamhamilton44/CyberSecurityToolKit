@@ -16,11 +16,22 @@ TRIVY_IMAGE = 'aquasec/trivy:latest'
 NAME = 'cstk-web-check'
 LABEL = 'io.cstk.component=web-check'
 URL = 'http://127.0.0.1:3000'
+DOCKER_CONTROL_TIMEOUT = 30
+DOCKER_LIFECYCLE_TIMEOUT = 120
+DOCKER_PULL_TIMEOUT = 30 * 60
+TRIVY_SCAN_TIMEOUT = 4 * 60 * 60
 
 
-def docker(*args, capture=False, check=True):
-    return subprocess.run(['docker', *args], check=check, text=True,
-                          capture_output=capture)
+def docker(*args, capture=False, check=True, timeout=DOCKER_CONTROL_TIMEOUT):
+    try:
+        return subprocess.run(['docker', *args], check=check, text=True,
+                              capture_output=capture, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        operation = ' '.join(args[:2])
+        raise RuntimeError(
+            f'Docker operation "{operation}" timed out after {timeout} seconds. '
+            'It was stopped so CSTK can continue.'
+        ) from error
 
 
 def require_docker():
@@ -84,15 +95,16 @@ def web_check(action):
         return 0
     if action == 'stop':
         if item and item['State']['Running']:
-            docker('stop', NAME)
+            docker('stop', NAME, timeout=DOCKER_LIFECYCLE_TIMEOUT)
         else:
             print('Web Check is already stopped.')
         return 0
     if item is None:
         docker('run', '-d', '--name', NAME, '--label', LABEL, '--restart', 'no',
-               '-p', '127.0.0.1:3000:3000', WEB_IMAGE)
+               '-p', '127.0.0.1:3000:3000', WEB_IMAGE,
+               timeout=DOCKER_LIFECYCLE_TIMEOUT)
     elif not item['State']['Running']:
-        docker('start', NAME)
+        docker('start', NAME, timeout=DOCKER_LIFECYCLE_TIMEOUT)
     # Do not open a browser before the service is reachable. Ignore proxy env.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(45):
@@ -126,7 +138,7 @@ def project_audit(directory):
                '--mount', f'type=bind,src={target},dst=/project,readonly', TRIVY_IMAGE,
                'fs', '--config', '/dev/null', '--ignorefile', '/dev/null',
                '--scanners', 'vuln,secret,misconfig,license', '--exit-code', '1', '/project']
-    return docker(*command, check=False).returncode
+    return docker(*command, check=False, timeout=TRIVY_SCAN_TIMEOUT).returncode
 
 
 def main():
@@ -141,8 +153,8 @@ def main():
     try:
         require_docker()
         if args.tool == 'prefetch':
-            docker('pull', WEB_IMAGE)
-            docker('pull', TRIVY_IMAGE)
+            docker('pull', WEB_IMAGE, timeout=DOCKER_PULL_TIMEOUT)
+            docker('pull', TRIVY_IMAGE, timeout=DOCKER_PULL_TIMEOUT)
             return 0
         return web_check(args.action) if args.tool == 'web-check' else project_audit(args.directory)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:

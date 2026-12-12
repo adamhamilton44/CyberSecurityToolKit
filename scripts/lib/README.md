@@ -59,6 +59,11 @@ trusted signed commit.
 - Runtime helpers receive per-user Loot, Malware, Logs, logging-state, and
   home paths from `cstk_wrapper`; do not write runtime reports beneath the
   program directory.
+- Bound unattended network and subprocess work according to its expected
+  duration. Short HTTP lookups should use connect and total timeouts; batch
+  tools should apply a limit per target and continue after an inconclusive
+  timeout. Long scans need a generous operation-specific limit rather than a
+  short process-wide timer that would count time spent at interactive prompts.
 - Validate shell sources with `bash -n` and ShellCheck before an authorized
   integrity refresh.
 - `sudo cstk --refresh-hashes` requires an interactive terminal and the private
