@@ -38,6 +38,11 @@ class ContainerTests(unittest.TestCase):
             self.assertIn('1000:1000',args)
             self.assertIn('vuln,secret,misconfig,license',args)
             self.assertNotIn('/var/run/docker.sock',' '.join(args))
+            self.assertEqual(docker.call_args.kwargs['timeout'], module.TRIVY_SCAN_TIMEOUT)
+    def test_docker_timeout_is_reported_as_recoverable_runtime_error(self):
+        with patch.object(module.subprocess,'run',side_effect=subprocess.TimeoutExpired(['docker','info'],30)):
+            with self.assertRaisesRegex(RuntimeError,'timed out after 30 seconds'):
+                module.docker('info')
     def test_browser_runs_as_desktop_user_with_user_home(self):
         with patch.object(module,'invoking_user',return_value=SimpleNamespace(pw_uid=1000,pw_name='operator',pw_dir='/home/operator')), patch.dict(module.os.environ,{'DISPLAY':':0'}), patch.object(module.os,'geteuid',return_value=0), patch.object(module.shutil,'which',return_value='/usr/bin/xdg-open'), patch.object(module.subprocess,'Popen') as launch:
             module.open_browser()

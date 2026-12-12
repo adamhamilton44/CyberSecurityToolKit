@@ -1791,9 +1791,9 @@ getip() {
             export chosen_ip chosen_port
             return 0
         fi
-        ip_ext="$(dig -4 @resolver1.opendns.com ANY myip.opendns.com +short 2>/dev/null || true)"
-        [[ -z "$ip_ext" ]] && ip_ext="$(curl -4fsS https://diagnostic.opendns.com/myip 2>/dev/null || true)"
-        [[ -z "$ip_ext" ]] && ip_ext="$(curl -4fsS https://ifconfig.co 2>/dev/null || true)"
+        ip_ext="$(timeout --foreground 5s dig -4 @resolver1.opendns.com ANY myip.opendns.com +short 2>/dev/null || true)"
+        [[ -z "$ip_ext" ]] && ip_ext="$(curl -4fsS --connect-timeout 3 --max-time 5 https://diagnostic.opendns.com/myip 2>/dev/null || true)"
+        [[ -z "$ip_ext" ]] && ip_ext="$(curl -4fsS --connect-timeout 3 --max-time 5 https://ifconfig.co 2>/dev/null || true)"
         mapfile -t ip_list < <(ip -4 addr show scope global 2>/dev/null | awk '/inet /{print $2}' | cut -d/ -f1 || true)
         echo -e "${g}\nAvailable IP addresses:${X}"
         i=1
@@ -1871,8 +1871,16 @@ find_that_ip() {
     sleep 5
     echo -e "${G} \nProvide an IP address to look up:\n ${X}"
     read -r -p "CSTK ==>  " IP
-    data=$(curl -s "http://ip-api.com/json/$IP")
-    data2=$(curl -s "https://internetdb.shodan.io/$IP")
+    if ! data=$(curl -qfsS --connect-timeout 5 --max-time 10 --globoff \
+            "http://ip-api.com/json/$IP" 2>/dev/null); then
+        data='{"status":"fail"}'
+        echo -e "${Y}IP geolocation timed out or was unavailable after 10 seconds; continuing with any other available result.${X}"
+    fi
+    if ! data2=$(curl -qfsS --connect-timeout 5 --max-time 10 --globoff \
+            "https://internetdb.shodan.io/$IP" 2>/dev/null); then
+        data2='{"ports":[],"vulns":[]}'
+        echo -e "${Y}InternetDB timed out or was unavailable after 10 seconds; continuing.${X}"
+    fi
     status=$(echo "$data" | jq -r '.status')
     ports=$(echo "$data2" | jq -r '.ports' | tr -d '[]' | tr -d "[:space:]")
     vuln=$(echo "$data2" | jq -r '.vulns' | tr -d '[]' | tr -d "[:space:]")
@@ -1938,7 +1946,7 @@ nmap_tool() {
 # Class:OSINT - Tool:Automated Enumeration Script - Option 4 (Wrapper used)
 enum_tool() {
     engagement_dispatch_guard enum_tool || { wait_and_return; return 1; }
-	local enum_bin
+	local enum_bin enum_rc
 	enum_bin="$bin/Osint_enum"
     clear
     osint_enum_frame
@@ -1946,7 +1954,14 @@ enum_tool() {
     export CSTK_MAIN_RUNNER=1
     echo -e "\nEnter Website URL: \nExample hackersunit.com \n"
     read -r -p "CSTK ==>  " dom
-    "$cstk_wrapper" "$enum_bin" "$dom" -a
+    timeout --foreground --signal=TERM --kill-after=10s 2h \
+        "$cstk_wrapper" "$enum_bin" "$dom" -a
+    enum_rc=$?
+    if [[ $enum_rc -eq 124 || $enum_rc -eq 137 ]]; then
+        echo -e "${Y}Automated enumeration reached its 2-hour safety limit. Partial results were kept where supported.${X}"
+    elif [[ $enum_rc -ne 0 ]]; then
+        echo -e "${Y}Automated enumeration ended with status $enum_rc; returning to CSTK.${X}"
+    fi
     if runtime_logging_enabled; then
         echo -e "User Name:\t$USER\nDate and Time:\t$DATE\nScript Ran:\tAutomated Enumeration Script\n\n" >>"$log/auto_enum_script.log"
     fi
@@ -2039,6 +2054,7 @@ google_dorks() {
 # Class:OSINT - Tool: holehe email finder - Program 7
 email_search() {
     engagement_dispatch_guard email_search || { wait_and_return; return 1; }
+    local holehe_rc=0
     clear
     osint_socialemail_frame
     sleep 5
@@ -2047,12 +2063,20 @@ email_search() {
     echo -e "${O} \nWould you like in CSV format? Y/N \n ${X}"
     read -r -p "Social Media Email Search -> " cho
     if [[ "$cho" =~ [Yy] ]]; then
-        holehe --only-used --csv "$email" | grep '[+]'
+        timeout --foreground --signal=TERM --kill-after=5s 10m \
+            holehe --only-used --csv "$email" | grep '[+]'
+        holehe_rc=${PIPESTATUS[0]}
     elif [[ "$cho" =~ [Nn] ]]; then
-        holehe --only-used "$email" | grep '[+]'
+        timeout --foreground --signal=TERM --kill-after=5s 10m \
+            holehe --only-used "$email" | grep '[+]'
+        holehe_rc=${PIPESTATUS[0]}
     else
         echo -e "${R} \nBad option ${X}"
         error_font
+        holehe_rc=0
+    fi
+    if [[ ${holehe_rc:-0} -eq 124 || ${holehe_rc:-0} -eq 137 ]]; then
+        echo -e "${Y}Email search reached its 10-minute safety limit; returning to CSTK.${X}"
     fi
     wait_and_return
 }
@@ -2124,7 +2148,7 @@ PY
 # Class:OSINT - Tool: SSH Enumeration - Program B (Wrapper Used)
 ssh_enum() {
     engagement_dispatch_guard ssh_enum || { wait_and_return; return 1; }
-	local file
+    local file ssh_enum_rc
 	file="$bin/Osint_ssh_enum_remote_host"
     clear
     osint_ssh_enum_frame
@@ -2139,7 +2163,12 @@ ssh_enum() {
         ssh_enum
     else
         export CSTK_MAIN_RUNNER=1
-        "$cstk_wrapper" "$file" "$name@$address"
+        timeout --foreground --signal=TERM --kill-after=10s 30m \
+            "$cstk_wrapper" "$file" "$name@$address"
+        ssh_enum_rc=$?
+        if [[ $ssh_enum_rc -eq 124 || $ssh_enum_rc -eq 137 ]]; then
+            echo -e "${Y}SSH enumeration reached its 30-minute safety limit; returning to CSTK.${X}"
+        fi
     fi
     wait_and_return
 }
@@ -2148,7 +2177,7 @@ ssh_enum() {
 waf_detect() {
     engagement_dispatch_guard waf_detect || { wait_and_return; return 1; }
     local file
-    file="$bin/Osint_http_waf_detect"
+    file="$bin/Osint_waf_detect_bounded"
     clear
     osint_waf_detect_frame
     sleep 5

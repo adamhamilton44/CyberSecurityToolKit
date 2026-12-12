@@ -288,6 +288,10 @@ osint_waf_detect_frame() {
     |  cstk --osint --waf          |.
     |  ------------------          |.
     |                              |.
+    |  5s/request; 20s/target.     |.
+    |  File scans continue on      |.
+    |  timeout or bad targets.     |.
+    |                              |.
     |   ___________________________|___
     |  /                              /.
     \_/______________________________/.

@@ -202,6 +202,20 @@ Enumerate a remote host through SSH-related checks.
 .TP
 .BR w ", " \-\-waf
 Check a web server for a web application firewall or intrusion detection.
+Each WAFW00F request is limited to five seconds and each target to twenty
+seconds. File input is processed one target at a time; invalid, failed, and
+timed-out targets are reported as inconclusive and do not stop later targets.
+.PP
+External-IP discovery is limited to five seconds per provider. IP lookup HTTP
+services are limited to ten seconds each. Automated enumeration, email search,
+and SSH enumeration have overall safety limits of two hours, ten minutes, and
+thirty minutes respectively; timeout messages return control to CSTK and
+preserve partial output where the underlying tool supports it.
+.PP
+Docker control operations use a thirty-second safety limit, Web Check lifecycle
+operations allow two minutes, optional image downloads allow thirty minutes per
+image, and read-only Trivy project audits allow up to four hours. A timeout is
+reported clearly instead of leaving CSTK blocked indefinitely.
 .SH PAYLOAD CLASS
 Select this class with
 .BR \-P " or " \-\-payload .
