@@ -95,14 +95,17 @@ sudo cstk
 | `2` | Open the payload-development tools |
 | `3` | Open the post-exploitation tools |
 | `4` | Open the supporting utilities |
-| `5` | Turn CSTK launcher authentication on or off |
-| `6` | Turn animated headers on or off |
-| `7` | Manage private Loot/Malware/Logs storage, logging, and backups |
-| `8` | Open the DEFENSE tools |
+| `5` | Open the DEFENSE tools |
+| `6` | Manage private Loot/Malware/Logs storage, logging, and backups |
 | `G` | Create, select, validate, pause, and manage engagements; run guarded TCP/web operations |
 | `L` | Explicit standalone lab mode with no engagement enforcement (unavailable inside a selected engagement session) |
-| `T` | Display the full TTY shell-upgrade guide |
 | `U` | Check for and install approved CSTK-managed updates |
+| `A` | Turn automatic updates on or off |
+| `B` | Turn CSTK launcher authentication on or off |
+| `C` | Turn animated headers on or off |
+| `T` | Display the full TTY shell-upgrade guide |
+| `M` | Open the installed man page |
+| `H` | Open the CSTK help files |
 | `X` | Exit |
 
 Authentication and animated-header preferences are stored locally and are not
@@ -118,6 +121,8 @@ sudo cstk --tty              # TTY shell-upgrade guide
 sudo cstk --check-updates    # Report available managed updates
 sudo cstk --update           # Review and install approved managed updates
 sudo cstk --private-data     # Manage private output and backups
+sudo cstk --doctor           # Read-only installation and environment diagnostics
+sudo cstk --tour             # Replay the guided introduction
 sudo cstk --control engagements # List local engagements (compatibility alias)
 man cstk                     # Installed manual page
 ```
@@ -131,6 +136,16 @@ sudo cstk --osint --nmap
 
 The first example uses compact short options. The second uses the equivalent
 long options.
+
+On the first interactive launch, CSTK offers a short guided tour covering the
+tool groups, engagement safeguards, private result locations, updates, and
+help. Declining or completing it prevents repeated prompts; `sudo cstk --tour`
+replays it at any time.
+
+Maintained batch and bounded workflows use a common execution summary showing
+status, duration, and the result location. Multi-target WAF checks additionally
+show completed, timed-out, failed, and skipped counts. Legacy packed tools will
+gain the same summary as they are replaced with maintained source.
 
 The supporting-utilities class also includes CSTK AI Analyst:
 
@@ -340,7 +355,7 @@ sudo cstk --defense --web-tls https://example.com/
 bash scripts/bin/web_tls_security_assessment https://example.com/
 ```
 
-Menu 8 → DEFENSE → 2 asks for an explicit HTTP/HTTPS URL. DEFENSE 1 and
+Menu 5 → DEFENSE → 2 asks for an explicit HTTP/HTTPS URL. DEFENSE 1 and
 `-Dl` / `--defense --linux-audit` use the separate Linux audit executable when
 available, otherwise the installed Lynis dependency. Lynis runs as the invoking
 user with private log/report paths; privileged checks may be incomplete. Private data management is long form only: `--private-data`.
@@ -499,7 +514,7 @@ No existing opaque library resource is renamed or decrypted by this update.
 
 ### Web Check and project auditing
 
-DEFENSE (8) now includes Web Check (3) and a Trivy project audit (4).
+DEFENSE (5) includes Web Check (3) and a Trivy project audit (4).
 The optional installer step installs Docker on APT systems and prefetches
 `lissy93/web-check:latest` and `aquasec/trivy:latest`; failed or declined prefetch
 leaves core installation usable. First use downloads a missing image.

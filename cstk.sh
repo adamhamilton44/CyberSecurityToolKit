@@ -43,6 +43,10 @@
 #/                         open the read-only defensive assessment tools
 #/                 --private-data
 #/                         manage the current user's private Loot, Malware, Logs, and logging preference
+#/                 --doctor
+#/                         run read-only CSTK installation and environment diagnostics
+#/                 --tour
+#/                         display or replay the guided CSTK introduction
 #/                 --control engagements
 #/                         list local engagement records (compatibility alias; no API service required)
 #/                 --refresh-hashes
@@ -153,6 +157,8 @@
 #//S  [ sudo cstk -U  ] OR  [ sudo cstk --update             ]  Check and install approved updates
 #//S  [ sudo cstk --auto-update on [HH:MM]|off|status         ]  Control scheduled updates
 #//S  [ sudo cstk --private-data                            ]  Manage private Loot, Malware, Logs, and backups
+#//S  [ sudo cstk --doctor                                  ]  Run read-only installation diagnostics
+#//S  [ sudo cstk --tour                                    ]  Replay the guided introduction
 #//S  [ sudo cstk --control engagements                       ]  List local engagement records (compatibility alias)
 #//S
 #//V  v3.0.5
@@ -1024,6 +1030,127 @@ more_help() {
     bash "$help_file"
 }
 
+show_man_page() {
+    if ! command -v man >/dev/null 2>&1; then
+        echo -e "${Y}The man command is not installed. Use H for CSTK help or run: cstk --help${X}"
+        return 1
+    fi
+    man cstk
+}
+
+print_execution_summary() {
+    local tool="$1" status="$2" duration="$3" result_path="${4:-Not created}"
+    printf '%b\n' \
+        "${O}=== CSTK Execution Summary ===${X}" \
+        "Tool:      $tool" \
+        "Status:    $status" \
+        "Duration:  ${duration}s" \
+        "Results:   $result_path"
+}
+
+run_doctor() {
+    local passed=0 warned=0 failed=0 item manifest doctor_output
+    local -a required=(bash curl git jq openssl sha256sum timeout)
+
+    doctor_pass() { printf '%b\n' "${G}[PASS]${X} $*"; ((passed+=1)); }
+    doctor_warn() { printf '%b\n' "${Y}[WARN]${X} $*"; ((warned+=1)); }
+    doctor_fail() { printf '%b\n' "${R}[FAIL]${X} $*"; ((failed+=1)); }
+
+    printf '%b\n' "${O}CSTK Doctor - read-only diagnostics${X}" \
+        'No packages, configuration, permissions, or services will be changed.' ''
+
+    [[ $EUID -eq 0 ]] && doctor_pass 'CSTK is running with required root privileges.' || doctor_fail 'Run CSTK with sudo.'
+    [[ -x "$home_dir/cstk.sh" && ! -L "$home_dir/cstk.sh" ]] && doctor_pass "Launcher is present at $home_dir/cstk.sh." || doctor_fail 'The CSTK launcher is missing, non-executable, or a symbolic link.'
+    if [[ -x /usr/local/bin/cstk ]] &&
+       [[ "$(realpath -e /usr/local/bin/cstk 2>/dev/null || true)" == "$home_dir/cstk.sh" ]]; then
+        doctor_pass 'Global launcher resolves to this trusted CSTK checkout.'
+    else
+        doctor_fail 'Global launcher /usr/local/bin/cstk is missing or points outside this CSTK checkout.'
+    fi
+
+    for item in "${required[@]}"; do
+        command -v "$item" >/dev/null 2>&1 && doctor_pass "Required command available: $item" || doctor_fail "Required command missing: $item"
+    done
+
+    manifest="$security_checks/sha256.checksum"
+    if [[ -f "$manifest" && ! -L "$manifest" ]]; then
+        if sha256sum --quiet -c "$manifest" >/dev/null 2>&1; then
+            doctor_pass 'Protected CSTK files match the installed integrity manifest.'
+        else
+            doctor_fail 'Integrity verification failed. Compare this checkout with the trusted GitHub main branch before refreshing hashes.'
+        fi
+    else
+        doctor_fail "Integrity manifest is missing or unsafe: $manifest"
+    fi
+
+    if command -v dpkg >/dev/null 2>&1; then
+        doctor_output="$(dpkg --audit 2>&1 || true)"
+        [[ -z "$doctor_output" ]] && doctor_pass 'dpkg reports no unfinished package operations.' || doctor_warn 'dpkg reports unfinished package work; review: sudo dpkg --audit'
+    fi
+
+    if command -v docker >/dev/null 2>&1; then
+        timeout --foreground 30s docker info >/dev/null 2>&1 && doctor_pass 'Docker daemon is available.' || doctor_warn 'Docker is installed but unavailable or did not respond within 30 seconds.'
+    else
+        doctor_warn 'Docker is not installed; Web Check and Trivy project audit are unavailable.'
+    fi
+
+    if [[ -d "$CSTK_USER_DATA_DIR" && ! -L "$CSTK_USER_DATA_DIR" ]]; then
+        run_as_cstk_user test -w "$CSTK_USER_DATA_DIR" && doctor_pass 'Private CSTK data directory is writable by the operator.' || doctor_fail 'Private CSTK data directory is not writable by the operator.'
+    else
+        doctor_warn 'Private CSTK data directory has not been created yet.'
+    fi
+
+    command -v man >/dev/null 2>&1 && man -w cstk >/dev/null 2>&1 && doctor_pass 'The cstk man page is installed.' || doctor_warn 'The cstk man page is unavailable; rerun install.sh to install it.'
+    [[ -x /usr/local/libexec/cstk-update-check ]] && doctor_pass 'CSTK update helper is installed.' || doctor_warn 'CSTK update helper is unavailable.'
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl is-enabled --quiet cstk-auto-update.timer 2>/dev/null && doctor_pass 'Automatic-update timer is enabled.' || doctor_warn 'Automatic-update timer is disabled.'
+    fi
+    if [[ -d "$home_dir/.git" ]]; then
+        [[ -z "$(git -C "$home_dir" status --porcelain 2>/dev/null)" ]] && doctor_pass 'Git checkout has no uncommitted changes.' || doctor_warn 'Git checkout contains uncommitted changes.'
+    else
+        doctor_warn 'This installation is not a Git checkout; archive updates still remain supported.'
+    fi
+
+    printf '\nDoctor summary: %d passed, %d warnings, %d failures.\n' "$passed" "$warned" "$failed"
+    (( failed == 0 ))
+}
+
+show_guided_tour() {
+    [[ -t 0 && -t 1 ]] || { echo 'The guided tour requires an interactive terminal.' >&2; return 2; }
+    clear
+    printf '%b\n' "${O}Welcome to CSTK${X}" \
+        'CSTK groups tools into OSINT, payload, post-exploitation, ETC, and defensive workflows.' \
+        'Use only systems you own or are explicitly authorized to assess.' ''
+    read -r -p 'Press Enter for engagements and safety...' || return 0
+    printf '%b\n' '' "${O}Engagements and lab mode${X}" \
+        'G creates or selects a recorded engagement with guarded operations.' \
+        'L explicitly enables standalone lab mode for legacy tools without scope enforcement.' ''
+    read -r -p 'Press Enter for results and updates...' || return 0
+    printf '%b\n' '' "${O}Results, help, and maintenance${X}" \
+        "Private results are stored beneath $CSTK_USER_DATA_DIR." \
+        'Use U for updates, A for automatic updates, M for the man page, H for help, and cstk --doctor for diagnostics.' \
+        'Long and batch operations print or save summaries where supported.' ''
+    read -r -p 'Press Enter to finish the tour...' || return 0
+}
+
+mark_tour_complete() {
+    local marker="$CSTK_USER_DATA_DIR/.tour_complete"
+    [[ ! -L "$marker" ]] || { echo 'Refusing an unsafe tour marker symbolic link.' >&2; return 1; }
+    [[ ! -e "$marker" || -f "$marker" ]] || { echo 'Refusing a non-regular tour marker.' >&2; return 1; }
+    run_as_cstk_user touch -- "$marker" && run_as_cstk_user chmod 600 -- "$marker"
+}
+
+maybe_show_first_run_tour() {
+    local answer marker="$CSTK_USER_DATA_DIR/.tour_complete"
+    [[ -f "$marker" && ! -L "$marker" ]] && return 0
+    printf '%b\n' "${O}This appears to be your first CSTK launch.${X}"
+    read -r -p 'Start the short guided tour? [Y/n]: ' answer || return 0
+    if [[ ! "$answer" =~ ^[Nn]$ ]]; then
+        show_guided_tour
+    fi
+    mark_tour_complete || echo -e "${Y}[WARN] Could not save the tour preference; it may be offered again.${X}"
+}
+
 delete_me_now() {
     local -a program_files program_directories
 
@@ -1383,6 +1510,7 @@ check_if_password_is_needed() {
     if [[ "$AUTH_ENABLED" == "on" ]]; then
         getpasswd
     else
+        maybe_show_first_run_tour
         main_menu
     fi
 }
@@ -1476,6 +1604,7 @@ getpasswd() {
         echo ""
         passwd_offered=$(printf "%s" "$password" | openssl passwd -6 -salt "$extracted_salt" -stdin)
         if [[ "$stored_hash" == "$passwd_offered" ]]; then
+            maybe_show_first_run_tour
             main_menu
         fi
         ((attempts++))
@@ -1573,16 +1702,20 @@ main_menu() {
         " 2 -${B} PAYLOADS${g}" \
         " 3 -${B} POST EXPLOIT${g}" \
         " 4 -${B} ETC${g}" \
-        " 5 -${B} Toggle Authentication ${Y}(Currently: $AUTH_ENABLED)${g}" \
-        " 6 -${B} Toggle Animated Headers ${Y}(Currently: $FONTS_ENABLED)${g}" \
-        " 7 -${B} Private Loot / Malware / Logs and Backups${g}" \
-        " 8 -${B} DEFENSE${g}" \
-        "${O}SESSION / SYSTEM:${g}" \
+        " 5 -${B} DEFENSE${g}" \
+        " 6 -${B} Private Loot / Malware / Logs and Backups${g}" \
+        "${O}ENGAGEMENTS:${g}" \
         " G -${B} Engagements / Scope / Guarded Operations${g}" \
         " L -${B} Explicit Standalone Lab Mode${g}" \
-        " T -${B} TTY Shell Upgrade Guide${g}" \
+        "${O}AUTOMATION / UPDATES:${g}" \
         " U -${B} Check / Install CSTK Updates${g}" \
-        " A -${B} Automatic Updates ${Y}(Currently: $AUTO_UPDATES_ENABLED)${g}" \
+        " A -${B} Toggle Automatic Updates ${Y}(Currently: $AUTO_UPDATES_ENABLED)${g}" \
+        " B -${B} Toggle Authentication ${Y}(Currently: $AUTH_ENABLED)${g}" \
+        " C -${B} Toggle Animated Headers ${Y}(Currently: $FONTS_ENABLED)${g}" \
+        "${O}HELPERS:${g}" \
+        " T -${B} TTY Shell Upgrade Guide${g}" \
+        " M -${B} Man Page${g}" \
+        " H -${B} Help Files${g}" \
         " X -${R} Exit${X}"
 
     read -r -p "${O} ${AA} ${X}" num || return 0
@@ -1590,13 +1723,15 @@ main_menu() {
         [1-4]) handle_input "$num" ;;
         [Gg]) clear; engagement_manager_menu; main_menu ;;
         [Ll]) select_standalone_lab; main_menu ;;
-        5) toggle_auth && sleep 3 && main_menu ;;
-        6) toggle_fonts && sleep 3 && main_menu ;;
-        7) clear; private_data_menu; main_menu ;;
-        8) clear; defense_menu; main_menu ;;
+        5|8) clear; defense_menu; main_menu ;;
+        6|7) clear; private_data_menu; main_menu ;;
         [Uu]) clear; run_update_manager update; wait_and_return ;;
         [Aa]) clear; set_auto_updates toggle; sleep 2; main_menu ;;
+        [Bb]) toggle_auth && sleep 3 && main_menu ;;
+        [Cc]) toggle_fonts && sleep 3 && main_menu ;;
         [Tt]) clear; show_tty_upgrade_guide; wait_and_return ;;
+        [Mm]) clear; show_man_page; wait_and_return ;;
+        [Hh]) clear; more_help; wait_and_return ;;
         [Xx]) exit 0 ;;
         *) main_menu ;;
     esac
@@ -1946,7 +2081,7 @@ nmap_tool() {
 # Class:OSINT - Tool:Automated Enumeration Script - Option 4 (Wrapper used)
 enum_tool() {
     engagement_dispatch_guard enum_tool || { wait_and_return; return 1; }
-	local enum_bin enum_rc
+	local enum_bin enum_rc enum_started=$SECONDS enum_status
 	enum_bin="$bin/Osint_enum"
     clear
     osint_enum_frame
@@ -1959,9 +2094,14 @@ enum_tool() {
     enum_rc=$?
     if [[ $enum_rc -eq 124 || $enum_rc -eq 137 ]]; then
         echo -e "${Y}Automated enumeration reached its 2-hour safety limit. Partial results were kept where supported.${X}"
+        enum_status="Timed out (partial results may exist)"
     elif [[ $enum_rc -ne 0 ]]; then
         echo -e "${Y}Automated enumeration ended with status $enum_rc; returning to CSTK.${X}"
+        enum_status="Failed (exit $enum_rc)"
+    else
+        enum_status="Completed"
     fi
+    print_execution_summary 'Automated Enumeration' "$enum_status" "$((SECONDS - enum_started))" "$Loot"
     if runtime_logging_enabled; then
         echo -e "User Name:\t$USER\nDate and Time:\t$DATE\nScript Ran:\tAutomated Enumeration Script\n\n" >>"$log/auto_enum_script.log"
     fi
@@ -2054,7 +2194,7 @@ google_dorks() {
 # Class:OSINT - Tool: holehe email finder - Program 7
 email_search() {
     engagement_dispatch_guard email_search || { wait_and_return; return 1; }
-    local holehe_rc=0
+    local holehe_rc=0 holehe_started=$SECONDS holehe_status
     clear
     osint_socialemail_frame
     sleep 5
@@ -2074,10 +2214,19 @@ email_search() {
         echo -e "${R} \nBad option ${X}"
         error_font
         holehe_rc=0
+        holehe_status="Cancelled (invalid menu choice)"
     fi
-    if [[ ${holehe_rc:-0} -eq 124 || ${holehe_rc:-0} -eq 137 ]]; then
+    if [[ -n "$holehe_status" ]]; then
+        :
+    elif [[ ${holehe_rc:-0} -eq 124 || ${holehe_rc:-0} -eq 137 ]]; then
         echo -e "${Y}Email search reached its 10-minute safety limit; returning to CSTK.${X}"
+        holehe_status="Timed out"
+    elif [[ ${holehe_rc:-0} -ne 0 ]]; then
+        holehe_status="Completed with no matching output or tool error (exit $holehe_rc)"
+    else
+        holehe_status="Completed"
     fi
+    print_execution_summary 'Social Email Search' "$holehe_status" "$((SECONDS - holehe_started))" 'Terminal output'
     wait_and_return
 }
 
@@ -2148,7 +2297,7 @@ PY
 # Class:OSINT - Tool: SSH Enumeration - Program B (Wrapper Used)
 ssh_enum() {
     engagement_dispatch_guard ssh_enum || { wait_and_return; return 1; }
-    local file ssh_enum_rc
+    local file ssh_enum_rc=0 ssh_enum_started=$SECONDS ssh_enum_status
 	file="$bin/Osint_ssh_enum_remote_host"
     clear
     osint_ssh_enum_frame
@@ -2168,7 +2317,13 @@ ssh_enum() {
         ssh_enum_rc=$?
         if [[ $ssh_enum_rc -eq 124 || $ssh_enum_rc -eq 137 ]]; then
             echo -e "${Y}SSH enumeration reached its 30-minute safety limit; returning to CSTK.${X}"
+            ssh_enum_status="Timed out"
+        elif [[ $ssh_enum_rc -ne 0 ]]; then
+            ssh_enum_status="Failed (exit $ssh_enum_rc)"
+        else
+            ssh_enum_status="Completed"
         fi
+        print_execution_summary 'SSH Enumeration' "$ssh_enum_status" "$((SECONDS - ssh_enum_started))" "$Loot"
     fi
     wait_and_return
 }
@@ -3004,11 +3159,23 @@ if [[ $# -eq 1 && "$1" == "--refresh-hashes" ]]; then
     exit $?
 fi
 
+if [[ $# -eq 1 && "$1" == "--doctor" ]]; then
+    run_doctor
+    exit $?
+fi
+
 handle_pending_automatic_update || exit 1
 check_hash || exit 1
 prepare_user_data_dirs || exit 1
 run_as_cstk_user mkdir -p -- "$CSTK_ENGAGEMENTS_DIR" || exit 1
 trap finish_cstk_session EXIT
+
+if [[ $# -eq 1 && "$1" == "--tour" ]]; then
+    show_guided_tour
+    tour_rc=$?
+    (( tour_rc == 0 )) && mark_tour_complete
+    exit "$tour_rc"
+fi
 
 if [[ "$1" == "--use" ]]; then
     [[ $# -ge 2 ]] || { echo "--use requires an engagement ID" >&2; exit 2; }

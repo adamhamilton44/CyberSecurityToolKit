@@ -1806,6 +1806,8 @@ fi
 echo
 echo -e "${G}Installation complete! You can now run CSTK using the command 'sudo cstk'.${X}"
 echo -e "${Y}If you need help, run 'sudo cstk --help' for long options or 'sudo cstk -h' for shorter help output.${X}"
+echo -e "${Y}The first interactive launch offers a short guided tour; replay it later with 'sudo cstk --tour'.${X}"
+echo -e "${Y}Run 'sudo cstk --doctor' for read-only installation diagnostics.${X}"
 echo -e "${C}Thank you for using CyberSecurityToolKit!${X}"
 echo -e "${C}For updates and support, visit: https://github.com/adamhamilton44/CyberSecurityToolKit${X}"
 

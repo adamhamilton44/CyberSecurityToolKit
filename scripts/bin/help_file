@@ -165,7 +165,7 @@ frame_basic
 sleep 0.2
 clear
 frame_class
-echo -e "As you see where we have the arrows pointing this is the classes line.\nEach class contains many tools. \nThere are 4 classes in total and they are the first arguement you use.\n"
+echo -e "As you see where we have the arrows pointing this is the class line.\nEach class contains multiple tools. \nThere are five classes, and the class is the first argument you use.\n"
 read -p "Press Enter when ready"
 clear
 frame_tool
@@ -337,14 +337,16 @@ DEFENSE      -Dw https://example.com/'
 sleep 2
 clear
 echo '
-Long Class option and tool isage:
+Long class option and tool usage:
 
 OSINT        --osint --nmap
-Payloads     --payload --multi
-Post Exploit --postx --users
-ETC          --etc --vm
+Payloads     --payload --netcat
+Post Exploit --postx --vm
+ETC          --etc --users
 DEFENSE      --defense --web-tls https://example.com/
-Private data --private-data (long form only)'
+Private data --private-data (long form only)
+Diagnostics  --doctor (read-only)
+Guided tour  --tour'
 sleep 2
 clear
 echo "I have done my best to help feel free to contact me with any questions or issues."
