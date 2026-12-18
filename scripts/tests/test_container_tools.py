@@ -58,19 +58,40 @@ class ContainerTests(unittest.TestCase):
         self.assertNotIn('',lines)
         keys=[line.split(' -')[0].strip() for line in lines if ' -' in line]
         self.assertEqual(keys,list('123456GLUABCTMHX'))
-    def test_linux_audit_falls_back_to_lynis_with_private_report_paths(self):
+    def test_local_lynis_uses_private_paths_without_enabling_lab(self):
         source=(ROOT/'cstk.sh').read_text()
         function=source[source.index('linux_security_assessment() {'):source.index('# Web Check accepts arbitrary targets')]
         command='''bin=/not-installed; CSTK_LOG_DIR='/private logs'; Loot='/private loot'
 defense_linux_audit_frame() { :; }
-engagement_dispatch_guard() { return 0; }
+unset CSTK_ENGAGEMENT_ID CSTK_STANDALONE_LAB
+engagement_dispatch_guard() { exit 42; }
 lynis() { printf '<%s>\\n' "$@"; }
 run_as_cstk_user() { "$@"; }
-'''+function+'\nlinux_security_assessment\n'
+'''+function+'\nlinux_security_assessment || exit 1\n[[ -z ${CSTK_STANDALONE_LAB:-} ]]\n'
         result=subprocess.run(['bash','-c',command],capture_output=True,text=True,check=True)
         self.assertIn('<audit>\n<system>',result.stdout)
         self.assertIn('</private logs/lynis-',result.stdout)
         self.assertIn('</private loot/lynis-',result.stdout)
+
+    def test_linux_audit_preserves_scoped_and_legacy_checks(self):
+        source=(ROOT/'cstk.sh').read_text()
+        function=source[source.index('linux_security_assessment() {'):source.index('# Web Check accepts arbitrary targets')]
+        with tempfile.TemporaryDirectory() as directory:
+            command='''
+bin=$1
+CSTK_ENGAGEMENT_ID=$2
+defense_linux_audit_frame() { :; }
+engagement_dispatch_guard() { echo "$1"; return 1; }
+lynis() { exit 42; }
+run_as_cstk_user() { exit 42; }
+'''+function+'\nlinux_security_assessment\n'
+            for selection in ('active', ''):
+                if not selection:
+                    (Path(directory)/'linux_security_audit').symlink_to('/usr/bin/true')
+                result=subprocess.run(['bash','-c',command,'fixture',directory,selection],
+                                      capture_output=True,text=True)
+                self.assertEqual(result.returncode,1)
+                self.assertEqual(result.stdout.strip(),'linux_security_assessment')
 
     def test_defense_menu_uses_theme_colors_and_preserves_options(self):
         source=(ROOT/'cstk.sh').read_text()

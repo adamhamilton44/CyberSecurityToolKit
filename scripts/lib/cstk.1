@@ -129,6 +129,7 @@ Select with
 Run the separate Linux Security Audit executable when available, otherwise
 use the installed Lynis dependency. The audit runs as the invoking user and
 writes private log/report files; privileged checks may be incomplete.
+Local Lynis requires no lab selection outside an engagement.
 .TP
 .BR w ", " \-\-web-tls " URL"
 Assess an explicitly supplied HTTP or HTTPS URL using curl and openssl.
@@ -168,7 +169,7 @@ secrets, IaC misconfigurations, and licenses. The project is mounted read-only
 and scanned with the invoking UID/GID. No Docker socket is mounted.
 Use \-Dp or \-\-defense \-\-project. Current files, not Git history, are scanned.
 .PP
-Web/TLS and Linux Audit require main-menu L and LAB confirmation; direct legacy
+Web/TLS and the separate legacy Linux executable require main-menu L and LAB confirmation; direct legacy
 routes remain blocked without standalone selection. G provides guarded web/TCP
 operations. Web Check has no engagement-safe target adapter. Local project
 auditing is available independently of engagement selection.
@@ -393,6 +394,10 @@ logging preference, or create a backup.
 .B sudo cstk \-\-control engagements
 List integrated local engagement records; no API service is required.
 .SH INTERACTIVE MENU
+CSTK starts in local mode. Choose G for optional engagement management or
+use \-\-use ID to select an engagement. The launcher creates the Engagements
+directory on first use and includes it in private backups when present.
+.PP
 The main menu groups OSINT, PAYLOADS, POST EXPLOIT, ETC, DEFENSE, and private
 data under TOOLS. Engagement management and explicit standalone lab mode are
 under ENGAGEMENTS. Updates, authentication, and animated headers are under
