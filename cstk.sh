@@ -782,8 +782,11 @@ engagement_dispatch_guard() {
             fi
             return 0 ;;
     esac
-    echo "STOP: $tool has no engagement-safe adapter. Use G for guarded TCP or web operations."
-    echo "Legacy tools cannot run through CSTK until their targets, redirects, and limits are enforced."
+    if [[ -n "${CSTK_ENGAGEMENT_ID:-}" ]]; then
+        echo "STOP: $tool cannot enforce the selected engagement scope." >&2
+    else
+        echo "STOP: $tool is restricted in local mode. Starting an engagement will not unlock it." >&2
+    fi
     return 1
 }
 

@@ -10,6 +10,24 @@ LAUNCHER = (ROOT / 'cstk.sh').read_text()
 
 
 class UserExperienceTests(unittest.TestCase):
+    def test_local_helpers_do_not_request_engagement_or_enable_lab(self):
+        guard = LAUNCHER[LAUNCHER.index('engagement_dispatch_guard() {'):LAUNCHER.index('\nrun_guarded_operation() {')]
+        command = guard + '''
+unset CSTK_STANDALONE_LAB CSTK_ENGAGEMENT_ID CSTK_ENGAGEMENT_SLUG
+for tool in extract_arch hash_id r_b_g_wrapper cstk_ai_analyst; do
+    engagement_dispatch_guard "$tool" || exit 1
+done
+[[ -z ${CSTK_STANDALONE_LAB:-} && -z ${CSTK_ENGAGEMENT_ID:-} ]] || exit 2
+engagement_dispatch_guard unreviewed_tool && exit 3
+CSTK_ENGAGEMENT_ID=selected
+engagement_dispatch_guard unreviewed_tool && exit 4
+exit 0
+'''
+        result = subprocess.run(['bash', '-c', command], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, check=True)
+        self.assertIn('restricted in local mode', result.stderr)
+        self.assertIn('selected engagement scope', result.stderr)
+
     def test_engagement_storage_is_lazy_and_backups_include_existing_records(self):
         startup = LAUNCHER.split('######################### MAIN SCRIPT', 1)[1]
         self.assertNotIn('mkdir -p -- "$CSTK_ENGAGEMENTS_DIR"', startup)
