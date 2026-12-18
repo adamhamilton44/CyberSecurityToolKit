@@ -1078,7 +1078,7 @@ defense_web_tls_frame() {
 defense_linux_audit_frame() {
     printf '%b\n' "${C}Class: DEFENSE ${X}| ${G}Tool: Linux Security Audit${X}" \
         "${Y}Short:${X} cstk -Dl | ${Y}Long:${X} cstk --defense --linux-audit" \
-        'Uses the supplied audit executable or installed Lynis; privileged checks may be incomplete.'
+        'Local Lynis needs no LAB outside engagements. The separate legacy executable still requires LAB.'
 }
 defense_web_check_frame() {
     printf '%b\n' "${C}Class: DEFENSE ${X}| ${G}Tool: Web Check${X}" \

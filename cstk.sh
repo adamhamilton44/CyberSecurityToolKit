@@ -65,13 +65,14 @@
 #/                 --use ID [class tool]
 #/                         select an active engagement for this process
 #/    EXECUTION MODES:
-#/                 G / --engagements provides guarded TCP and web operations.
+#/                 Start in local mode. G / --engagements opens optional engagement management.
+#/                 Local Lynis and project audits require no engagement or LAB confirmation.
 #/                 Main-menu L requires LAB confirmation for unsupported legacy tools.
 #/                 Direct legacy routes remain blocked without standalone lab selection.
 #/                 Web Check start can request LAB interactively; stop/status need no selection.
 #/    TOOLS:
 #//D  DEFENSE CLASS:          -D | --defense
-#//D  l | --linux-audit         Linux Security Audit (bundled executable or installed Lynis)
+#//D  l | --linux-audit         Local Lynis audit (separate legacy executable requires LAB)
 #//D  w | --web-tls             Read-only Web/TLS assessment; requires an explicit HTTP/HTTPS URL
 #//D  c | --web-check           Local Web Check: start | stop | status (standalone lab)
 #//D  p | --project             Trivy project audit; explicit local directory required
@@ -141,7 +142,7 @@
 #//S  [ sudo cstk -Dc start ] Start/open local Web Check (asks for LAB); stop/status also accepted
 #//S  [ sudo cstk -Dp /absolute/project/path ] Trivy dependency, secret, IaC and license audit
 #//S  [ sudo cstk -Ei ] Open AI Analyst; type /setup to configure your provider
-#//S  [ sudo cstk -Dl ] OR [ sudo cstk --defense --linux-audit ] Linux audit
+#//S  [ sudo cstk -Dl ] OR [ sudo cstk --defense --linux-audit ] Local Lynis audit (no LAB)
 #//S  [ sudo cstk --engagement-template ] Save an offline JSON form
 #//S  [ sudo cstk --engagement-import /path/form.json ] Import as draft only
 #//S  [ sudo cstk --engagement-resume ] Resume saved questionnaire answers
@@ -424,10 +425,18 @@ copy_legacy_bank_data() {
 
 create_private_data_archive() {
     local format archive stamp archiver
+    local -a folders=(Loot Malware Logs Keys)
     format="$1"
     stamp="$(date +%Y%m%d-%H%M%S-%N)"
 
     secure_user_data_permissions || return 1
+    if [[ -e "$CSTK_ENGAGEMENTS_DIR" || -L "$CSTK_ENGAGEMENTS_DIR" ]]; then
+        [[ -d "$CSTK_ENGAGEMENTS_DIR" && ! -L "$CSTK_ENGAGEMENTS_DIR" ]] || {
+            echo 'Cannot safely back up the Engagements directory.' >&2
+            return 1
+        }
+        folders+=(Engagements)
+    fi
     prepare_export_dir || {
         echo -e "${R}[ ERROR ] Unable to prepare $cstk_export_dir.${X}" >&2
         return 1
@@ -437,7 +446,7 @@ create_private_data_archive() {
         plain)
             archive="$cstk_export_dir/cstk-private-data-$stamp.tar.gz"
             if ! run_as_cstk_user tar --create --gzip --file "$archive" \
-                --directory "$CSTK_USER_DATA_DIR" Loot Malware Logs Keys Engagements; then
+                --directory "$CSTK_USER_DATA_DIR" "${folders[@]}"; then
                 rm -f -- "$archive"
                 return 1
             fi
@@ -452,7 +461,7 @@ create_private_data_archive() {
             echo -e "${Y}7-Zip will ask twice for a password. The password is not stored by CSTK.${X}"
             if ! (
                 cd -- "$CSTK_USER_DATA_DIR" &&
-                run_as_cstk_user "$archiver" a -t7z -mhe=on -p "$archive" Loot Malware Logs Keys Engagements
+                run_as_cstk_user "$archiver" a -t7z -mhe=on -p "$archive" "${folders[@]}"
             ); then
                 rm -f -- "$archive"
                 return 1
@@ -540,6 +549,10 @@ run_engagement_helper() {
         echo -e "${R}[ ERROR ] CSTK engagement manager not found: $engagement_helper${X}" >&2
         return 1
     fi
+    if [[ ! -d "$CSTK_ENGAGEMENTS_DIR" ]]; then
+        run_as_cstk_user mkdir -p -m 700 -- "$CSTK_ENGAGEMENTS_DIR" || return 1
+    fi
+    [[ ! -L "$CSTK_ENGAGEMENTS_DIR" ]] || { echo 'Unsafe Engagements directory.' >&2; return 1; }
     run_as_cstk_user env HOME="$user_home" USER="$user" LOGNAME="$user" \
         "$engagement_helper" --root "$CSTK_ENGAGEMENTS_DIR" "$@"
 }
@@ -769,8 +782,11 @@ engagement_dispatch_guard() {
             fi
             return 0 ;;
     esac
-    echo "STOP: $tool has no engagement-safe adapter. Use G for guarded TCP or web operations."
-    echo "Legacy tools cannot run through CSTK until their targets, redirects, and limits are enforced."
+    if [[ -n "${CSTK_ENGAGEMENT_ID:-}" ]]; then
+        echo "STOP: $tool cannot enforce the selected engagement scope." >&2
+    else
+        echo "STOP: $tool is restricted in local mode. Starting an engagement will not unlock it." >&2
+    fi
     return 1
 }
 
@@ -1123,7 +1139,8 @@ show_guided_tour() {
         'Use only systems you own or are explicitly authorized to assess.' ''
     read -r -p 'Press Enter for engagements and safety...' || return 0
     printf '%b\n' '' "${O}Engagements and lab mode${X}" \
-        'G creates or selects a recorded engagement with guarded operations.' \
+        'Start in local mode. Local Lynis and project audits need no engagement or lab selection.' \
+        'Choose G only when you want to manage an engagement or run guarded operations.' \
         'L explicitly enables standalone lab mode for legacy tools without scope enforcement.' ''
     read -r -p 'Press Enter for results and updates...' || return 0
     printf '%b\n' '' "${O}Results, help, and maintenance${X}" \
@@ -1705,7 +1722,7 @@ main_menu() {
         " 5 -${B} DEFENSE${g}" \
         " 6 -${B} Private Loot / Malware / Logs and Backups${g}" \
         "${O}ENGAGEMENTS:${g}" \
-        " G -${B} Engagements / Scope / Guarded Operations${g}" \
+        " G -${B} Optional Engagements / Scope / Guarded Operations${g}" \
         " L -${B} Explicit Standalone Lab Mode${g}" \
         "${O}AUTOMATION / UPDATES:${g}" \
         " U -${B} Check / Install CSTK Updates${g}" \
@@ -3069,10 +3086,14 @@ web_tls_assessment() {
 
 linux_security_assessment() {
     defense_linux_audit_frame
-    engagement_dispatch_guard linux_security_assessment || return 1
     if [[ -x "$bin/linux_security_audit" ]]; then
+        engagement_dispatch_guard linux_security_assessment || return 1
         run_as_cstk_user "$bin/linux_security_audit" "$@"
     elif command -v lynis >/dev/null 2>&1; then
+        # Only the fixed local audit runs without a session. Preserve scoped restrictions.
+        if [[ -n "${CSTK_ENGAGEMENT_ID:-}" ]]; then
+            engagement_dispatch_guard linux_security_assessment || return 1
+        fi
         local stamp
         stamp="$(date +%Y%m%d-%H%M%S)-$$"
         echo 'Using Lynis. Runs as the invoking user; privileged checks may be incomplete.'
@@ -3167,7 +3188,6 @@ fi
 handle_pending_automatic_update || exit 1
 check_hash || exit 1
 prepare_user_data_dirs || exit 1
-run_as_cstk_user mkdir -p -- "$CSTK_ENGAGEMENTS_DIR" || exit 1
 trap finish_cstk_session EXIT
 
 if [[ $# -eq 1 && "$1" == "--tour" ]]; then

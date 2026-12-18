@@ -89,6 +89,12 @@ sudo cstk
 
 ## Main menu
 
+CSTK starts in local mode. You can use local utilities, the Lynis system
+audit, and the project audit without selecting G or L or typing LAB.
+Choose G to manage engagements or use `--use ID` to select one explicitly.
+The launcher creates the private Engagements directory on the first engagement
+operation. Backups include it whenever it exists.
+
 | Choice | Action |
 | --- | --- |
 | `1` | Open the OSINT tools |
@@ -360,9 +366,9 @@ Menu 5 → DEFENSE → 2 asks for an explicit HTTP/HTTPS URL. DEFENSE 1 and
 available, otherwise the installed Lynis dependency. Lynis runs as the invoking
 user with private log/report paths; privileged checks may be incomplete. Private data management is long form only: `--private-data`.
 
-Select L and confirm LAB before launching Web/TLS or Linux Audit from the menu;
-these tools have no engagement-safe adapter. Direct legacy assessment commands
-remain blocked without that session selection; use G for guarded web checks.
+The local Lynis fallback needs no lab selection outside an engagement.
+The separate legacy Linux executable and Web/TLS still require explicit
+standalone lab confirmation. Use G for guarded web checks.
 Scratch files live in a private report subdirectory and are cleaned up at exit;
 an inherited root-only `TMPDIR` does not affect Web/TLS startup.
 
@@ -570,7 +576,7 @@ The existing Linux Security Audit entry now falls back to the installer's Lynis
 dependency when its separately supplied executable is absent. It writes unique
 reports under the invoking user's private Logs and Loot directories, runs
 without root, and explicitly reports that privileged checks may be incomplete.
-Its existing standalone-lab restriction remains in place.
+The local fallback leaves lab mode off. Existing engagement restrictions still apply.
 
 ### Encrypted engagement notebooks and professional reporting
 

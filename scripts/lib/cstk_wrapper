@@ -33,7 +33,7 @@ fi
 if [[ -n "${CSTK_ENGAGEMENT_ID:-}" || "${CSTK_STANDALONE_LAB:-}" != 1 ]]; then
 case "$(basename -- "${1:-}")" in
     Etc_extract_archive|Etc_openssl_helper|Etc_gpg_enc_dec|Etc_make_binary|Etc_array_enc|Etc_hash_idenify) ;;
-    *) echo "STOP: this legacy helper has no reviewed scope adapter. Use Engagements (G)." >&2; exit 4 ;;
+    *) echo "STOP: this helper is restricted in the current session. Engagements do not grant access." >&2; exit 4 ;;
 esac
 fi
 export PATH="$home_dir/scripts/bin:/opt/cstk/bin:$PATH"
